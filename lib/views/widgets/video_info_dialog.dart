@@ -1,5 +1,7 @@
 // views/widgets/video_info_dialog.dart
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../controllers/player_controller.dart';
@@ -20,23 +22,74 @@ class VideoInfoDialog extends StatefulWidget {
 
 class _VideoInfoDialogState extends State<VideoInfoDialog> {
   String _fileSize = "Loading...";
+  String? _loadedPath;
+  final List<StreamSubscription> _subs = [];
 
   @override
   void initState() {
     super.initState();
+    // 換片 / 狀態變更時重新整理
+    widget.playerCtrl.addListener(_onControllerChanged);
+    // 解析度可能在影片載入後才更新
+    final stream = widget.playerCtrl.player.stream;
+    _subs.add(stream.width.listen((_) => _refresh()));
+    _subs.add(stream.height.listen((_) => _refresh()));
+    _subs.add(stream.duration.listen((_) => _refresh()));
     _loadFileSize();
   }
 
-  void _loadFileSize() async {
+  @override
+  void didUpdateWidget(covariant VideoInfoDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playerCtrl != widget.playerCtrl) {
+      oldWidget.playerCtrl.removeListener(_onControllerChanged);
+      widget.playerCtrl.addListener(_onControllerChanged);
+      _loadedPath = null;
+      _loadFileSize();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.playerCtrl.removeListener(_onControllerChanged);
+    for (final s in _subs) {
+      s.cancel();
+    }
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    final path = widget.playerCtrl.currentVideo?.videoFile.path;
+    if (path != _loadedPath) {
+      _loadFileSize();
+    } else {
+      setState(() {});
+    }
+  }
+
+  Future<void> _loadFileSize() async {
     final cur = widget.playerCtrl.currentVideo;
-    if (cur != null) {
-      try {
-        final bytes = await cur.videoFile.length();
-        if (mounted) {
-          setState(() => _fileSize = _formatSize(bytes));
-        }
-      } catch (_) {
-        if (mounted) setState(() => _fileSize = "Unknown");
+    final path = cur?.videoFile.path;
+    _loadedPath = path;
+    if (cur == null) {
+      if (mounted) setState(() => _fileSize = "N/A");
+      return;
+    }
+    if (mounted) setState(() => _fileSize = "Loading...");
+    try {
+      final bytes = await cur.videoFile.length();
+      // 若載入期間已換片,丟棄過期結果
+      if (mounted && _loadedPath == path) {
+        setState(() => _fileSize = _formatSize(bytes));
+      }
+    } catch (_) {
+      if (mounted && _loadedPath == path) {
+        setState(() => _fileSize = "Unknown");
       }
     }
   }
