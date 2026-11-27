@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:cross_file/cross_file.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:media_kit/media_kit.dart';
@@ -253,6 +254,14 @@ class PlayerController extends ChangeNotifier with WindowListener {
     }
   }
 
+  // 💥 自訂關閉按鈕：先存檔再關閉視窗
+  Future<void> exitApp() async {
+    _saveCurrentProgress();
+    _save();
+    await player.pause();
+    await windowManager.close();
+  }
+
   @override
   void onWindowClose() async {
     _saveCurrentProgress();
@@ -327,7 +336,32 @@ class PlayerController extends ChangeNotifier with WindowListener {
   }
 
   // 💥 加入檔案或資料夾，自動按資料夾分組歸類
-  void addFiles(List<XFile> inputFiles) {
+  // 判斷是否為 file_picker 複製出來的「暫存路徑」(資料夾名稱會是亂數，不能用)
+  bool _isTempPath(String path) {
+    final p = path.replaceAll('\\', '/').toLowerCase();
+    return p.contains('/cache/') ||
+        p.contains('/file_picker/') ||
+        p.contains('/appdata/local/temp/') ||
+        p.startsWith('/tmp/') ||
+        p.startsWith('/data/user/') && p.contains('/cache');
+  }
+
+  // 從路徑 / content URI 取出乾淨的資料夾名稱
+  String _lastSegmentName(String raw) {
+    var p = raw;
+    try {
+      p = Uri.decodeComponent(raw);
+    } catch (_) {}
+    final parts = p
+        .replaceAll('\\', '/')
+        .split(RegExp(r'[/:]'))
+        .where((e) => e.isNotEmpty)
+        .toList();
+    return parts.isEmpty ? 'Imported' : parts.last;
+  }
+
+  // [folderName]：呼叫端已知的資料夾名稱 (優先使用，避免從暫存路徑猜錯)
+  void addFiles(List<XFile> inputFiles, {String? folderName}) {
     final Map<String, List<XFile>> folderGroups = {};
 
     if (!kIsWeb) {
@@ -335,22 +369,26 @@ class PlayerController extends ChangeNotifier with WindowListener {
         if (Directory(item.path).existsSync()) {
           // 是整個資料夾
           final dir = Directory(item.path);
-          final folderName = dir.uri.pathSegments
-              .where((s) => s.isNotEmpty)
-              .last;
+          final groupName = folderName ?? _lastSegmentName(dir.path);
           try {
             final subFiles = dir.listSync(recursive: true).whereType<File>();
             for (var f in subFiles) {
-              folderGroups.putIfAbsent(folderName, () => []).add(XFile(f.path));
+              folderGroups.putIfAbsent(groupName, () => []).add(XFile(f.path));
             }
-          } catch (_) {}
+          } catch (e) {
+            // 權限不足時會走到這裡 (Android 需要影片/儲存空間權限)
+            debugPrint('listSync failed for ${dir.path}: $e');
+          }
         } else {
           // 是單檔，以父資料夾名稱分組
           final f = File(item.path);
-          final folderName = f.parent.uri.pathSegments
-              .where((s) => s.isNotEmpty)
-              .last;
-          folderGroups.putIfAbsent(folderName, () => []).add(item);
+          // 暫存路徑 (手機選檔) → 原資料夾名稱已遺失，統一歸到同一個資料夾
+          final groupName =
+              folderName ??
+              (_isTempPath(item.path)
+                  ? 'Imported'
+                  : _lastSegmentName(f.parent.path));
+          folderGroups.putIfAbsent(groupName, () => []).add(item);
         }
       }
     }
@@ -371,7 +409,7 @@ class PlayerController extends ChangeNotifier with WindowListener {
       '.opus',
     ];
 
-    folderGroups.forEach((folderName, files) {
+    folderGroups.forEach((groupName, files) {
       final mediaFiles = files
           .where(
             (f) =>
@@ -382,9 +420,9 @@ class PlayerController extends ChangeNotifier with WindowListener {
 
       // 尋找是否已有同名資料夾
       VideoFolder folder = folders.firstWhere(
-        (f) => f.name == folderName,
+        (f) => f.name == groupName,
         orElse: () {
-          final newFolder = VideoFolder(name: folderName, videos: []);
+          final newFolder = VideoFolder(name: groupName, videos: []);
           folders.add(newFolder);
           return newFolder;
         },
@@ -417,7 +455,11 @@ class PlayerController extends ChangeNotifier with WindowListener {
   Future<void> pickFolder() async {
     final String? selectedDirectory = await FilePicker.getDirectoryPath();
     if (selectedDirectory != null) {
-      addFiles([XFile(selectedDirectory)]);
+      debugPrint('pickFolder -> $selectedDirectory');
+      addFiles(
+        [XFile(selectedDirectory)],
+        folderName: _lastSegmentName(selectedDirectory),
+      );
     }
   }
 
@@ -568,7 +610,51 @@ class PlayerController extends ChangeNotifier with WindowListener {
     notifyListeners();
   }
 
+  bool get _isMobile =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  /// 📱 手機手動旋轉時同步全螢幕狀態（只改狀態與系統列，不鎖定方向，
+  /// 所以使用者可以自由左右轉或轉回直式）
+  Future<void> syncMobileFullScreen(bool isLandscape) async {
+    if (!_isMobile) return;
+    if (isLandscape && !isFullScreen) {
+      isFullScreen = true;
+      notifyListeners();
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else if (!isLandscape && isFullScreen) {
+      isFullScreen = false;
+      notifyListeners();
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    }
+  }
+
   Future<void> toggleFullScreen() async {
+    // 📱 手機：全螢幕 = 橫向 + 沉浸式（隱藏狀態列/導覽列）
+    if (_isMobile) {
+      if (!isFullScreen) {
+        isFullScreen = true;
+        notifyListeners();
+        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+        await SystemChrome.setPreferredOrientations([
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]);
+      } else {
+        isFullScreen = false;
+        notifyListeners();
+        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+        await SystemChrome.setPreferredOrientations([
+          DeviceOrientation.portraitUp,
+        ]);
+        // 回到直式後，解除鎖定，恢復自動旋轉
+        await Future.delayed(const Duration(milliseconds: 500));
+        await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+      }
+      return;
+    }
     if (!kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.windows ||
             defaultTargetPlatform == TargetPlatform.macOS ||
@@ -584,6 +670,10 @@ class PlayerController extends ChangeNotifier with WindowListener {
 
   @override
   void dispose() {
+    if (_isMobile && isFullScreen) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    }
     if (!kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.windows ||
             defaultTargetPlatform == TargetPlatform.macOS ||

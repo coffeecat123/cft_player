@@ -13,6 +13,8 @@ class ControlsOverlay extends StatelessWidget {
   final PlayerController playerCtrl;
   final DanmuController danmuCtrl;
   final bool isSidebarOpen;
+  final bool showSidebarToggle;
+  final bool compact; // 直式手機：縮小間距與按鈕
   final VoidCallback onToggleSidebar;
   final VoidCallback onToggleDanmuSettings;
   final VoidCallback? onInteraction;
@@ -22,6 +24,8 @@ class ControlsOverlay extends StatelessWidget {
     required this.playerCtrl,
     required this.danmuCtrl,
     required this.isSidebarOpen,
+    this.showSidebarToggle = true,
+    this.compact = false,
     required this.onToggleSidebar,
     required this.onToggleDanmuSettings,
     this.onInteraction,
@@ -44,10 +48,15 @@ class ControlsOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // 💥 統一的圓形深灰半透明按鈕樣式 (對齊 toggleSidebar)
+    final gap = compact ? 6.0 : 16.0; // 按鈕間距
+    final iconSize = compact ? 20.0 : 28.0;
     final circularBtnStyle = IconButton.styleFrom(
       backgroundColor: const Color(0xFF323232),
       shape: const CircleBorder(),
-      padding: const EdgeInsets.all(8),
+      padding: EdgeInsets.all(compact ? 4 : 8),
+      minimumSize: compact ? const Size(32, 32) : null,
+      tapTargetSize: compact ? MaterialTapTargetSize.shrinkWrap : null,
+      visualDensity: compact ? VisualDensity.compact : null,
     );
 
     return ListenableBuilder(
@@ -56,7 +65,10 @@ class ControlsOverlay extends StatelessWidget {
         final player = playerCtrl.player;
 
         Widget topBarContent = Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: EdgeInsets.symmetric(
+              horizontal: compact ? 10 : 16,
+              vertical: compact ? 4 : 12,
+            ),
           decoration: const BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
@@ -73,6 +85,7 @@ class ControlsOverlay extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (showSidebarToggle)
               IconButton(
                 tooltip: "Playlist (J)",
                 style: circularBtnStyle,
@@ -92,6 +105,8 @@ class ControlsOverlay extends StatelessWidget {
                 ),
                 onPressed: onToggleSidebar,
               ),
+              // 視窗按鈕已移到畫面右上角 (WindowButtons)，側欄關閉時預留空間避免重疊
+              if (_isDesktop && !isSidebarOpen) const SizedBox(width: 12 + 46 * 3),
             ],
           ),
         );
@@ -104,7 +119,10 @@ class ControlsOverlay extends StatelessWidget {
 
             // ================= Bottom Bar =================
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 10 : 16,
+                vertical: compact ? 4 : 20,
+              ),
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.bottomCenter,
@@ -140,17 +158,17 @@ class ControlsOverlay extends StatelessWidget {
                                   ? Icons.pause
                                   : Icons.play_arrow,
                               color: Colors.white,
-                              size: 28,
+                              size: iconSize,
                             ),
                             onPressed: () => player.playOrPause(),
                           ),
 
-                          const SizedBox(width: 16),
+                          SizedBox(width: gap),
 
                           // 💥 2. 播放倍速選單 (固定寬度 56px 膠囊造型，字數變動絕不抖動！)
-                          _SpeedMenu(player: player),
+                          _SpeedMenu(player: player, compact: compact),
 
-                          const SizedBox(width: 16),
+                          SizedBox(width: gap),
 
                           // 💥 3. 彈幕開關按鈕 (帶圓形底色)
                           IconButton(
@@ -162,8 +180,8 @@ class ControlsOverlay extends StatelessWidget {
                               danmuCtrl.isDanmuEnabled
                                   ? 'assets/icons/danmu_on.svg'
                                   : 'assets/icons/danmu_off.svg',
-                              width: 28,
-                              height: 28,
+                              width: iconSize,
+                              height: iconSize,
                               colorFilter: danmuCtrl.isDanmuEnabled
                                   ? null
                                   : const ColorFilter.mode(
@@ -174,7 +192,7 @@ class ControlsOverlay extends StatelessWidget {
                             onPressed: danmuCtrl.toggleDanmu,
                           ),
 
-                          const SizedBox(width: 16),
+                          SizedBox(width: gap),
 
                           // 💥 4. 彈幕設定按鈕 (帶圓形底色)
                           IconButton(
@@ -182,8 +200,8 @@ class ControlsOverlay extends StatelessWidget {
                             style: circularBtnStyle,
                             icon: SvgPicture.asset(
                               'assets/icons/danmu_settings.svg',
-                              width: 28,
-                              height: 28,
+                              width: iconSize,
+                              height: iconSize,
                               colorFilter: const ColorFilter.mode(
                                 Colors.white,
                                 BlendMode.srcIn,
@@ -192,13 +210,14 @@ class ControlsOverlay extends StatelessWidget {
                             onPressed: onToggleDanmuSettings,
                           ),
 
-                          const SizedBox(width: 16),
+                          SizedBox(width: gap),
 
                           // 💥 5. 音量控制區塊 (帶圓形底色 + 展開滑桿)
                           _VolumeControl(
                             player: player,
                             onInteraction: onInteraction,
                             buttonStyle: circularBtnStyle,
+                            iconSize: iconSize,
                           ),
 
                           const Spacer(),
@@ -212,7 +231,7 @@ class ControlsOverlay extends StatelessWidget {
                             ),
                           ),
 
-                          const SizedBox(width: 16),
+                          SizedBox(width: gap),
 
                           // 💥 7. 全螢幕切換按鈕 (帶圓形底色)
                           IconButton(
@@ -224,8 +243,8 @@ class ControlsOverlay extends StatelessWidget {
                               playerCtrl.isFullScreen
                                   ? 'assets/icons/fullscreen_exit.svg'
                                   : 'assets/icons/fullscreen_enter.svg',
-                              width: 28,
-                              height: 28,
+                              width: iconSize,
+                              height: iconSize,
                               colorFilter: const ColorFilter.mode(
                                 Colors.white,
                                 BlendMode.srcIn,
@@ -252,11 +271,13 @@ class _VolumeControl extends StatefulWidget {
   final dynamic player;
   final VoidCallback? onInteraction;
   final ButtonStyle buttonStyle;
+  final double iconSize;
 
   const _VolumeControl({
     required this.player,
     this.onInteraction,
     required this.buttonStyle,
+    this.iconSize = 28,
   });
 
   @override
@@ -297,8 +318,8 @@ class _VolumeControlState extends State<_VolumeControl> {
                 style: widget.buttonStyle,
                 icon: SvgPicture.asset(
                   _getVolumeIcon(volume),
-                  width: 28,
-                  height: 28,
+                  width: widget.iconSize,
+                  height: widget.iconSize,
                   colorFilter: const ColorFilter.mode(
                     Colors.white,
                     BlendMode.srcIn,
@@ -355,8 +376,9 @@ class _VolumeControlState extends State<_VolumeControl> {
 // ================= 💥 倍速選單組件 (固定寬度防抖動) =================
 class _SpeedMenu extends StatelessWidget {
   final dynamic player;
+  final bool compact;
 
-  const _SpeedMenu({required this.player});
+  const _SpeedMenu({required this.player, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
@@ -407,8 +429,8 @@ class _SpeedMenu extends StatelessWidget {
               }).toList(),
           // 💥 核心修正：固定寬度 56px 膠囊造型，統一深色背景，字數變動絕不抖動！
           child: Container(
-            width: 56, // 👈 固定寬度，徹底杜絕 1.0x 變成 0.75x 時的版面跳動！
-            height: 40, // 👈 高度對齊圓形按鈕直徑
+            width: compact ? 46 : 56,
+            height: compact ? 32 : 40, // 👈 高度對齊圓形按鈕直徑
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: const Color(0xFF323232), // 👈 與按鈕相同的深灰半透明背景
@@ -417,9 +439,9 @@ class _SpeedMenu extends StatelessWidget {
             child: Text(
               speedText,
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
                 color: Colors.white,
-                fontSize: 13,
+                fontSize: compact ? 12 : 13,
                 fontWeight: FontWeight.bold,
               ),
             ),
@@ -429,3 +451,5 @@ class _SpeedMenu extends StatelessWidget {
     );
   }
 }
+
+// ================= 💥 自訂視窗按鈕 (最小化 / 最大化 / 關閉) =================

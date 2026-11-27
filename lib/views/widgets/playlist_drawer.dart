@@ -24,11 +24,13 @@ class _VideoItemRow extends _DrawerRowItem {
 class PlaylistDrawer extends StatefulWidget {
   final PlayerController controller;
   final VoidCallback onClose;
+  final double topInset; // 桌面版右上角視窗按鈕要留的高度
 
   const PlaylistDrawer({
     super.key,
     required this.controller,
     required this.onClose,
+    this.topInset = 0,
   });
 
   @override
@@ -218,7 +220,7 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
         return Material(
           color: const Color(0xEE1E1E1E),
           child: Padding(
-            padding: const EdgeInsets.all(12),
+            padding: EdgeInsets.fromLTRB(12, 12 + widget.topInset, 12, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

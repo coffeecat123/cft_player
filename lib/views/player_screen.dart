@@ -19,6 +19,7 @@ import 'widgets/controls_overlay.dart';
 import 'widgets/playlist_drawer.dart';
 import 'widgets/danmu_settings_panel.dart';
 import 'widgets/video_info_dialog.dart';
+import 'widgets/window_buttons.dart';
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({super.key});
@@ -40,6 +41,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool isDanmuSettingsOpen = false;
   bool isVideoInfoOpen = false;
   Timer? hideControlsTimer;
+  Orientation? _lastOrientation;
   String? _lastVideoPath;
 
   Duration _lastElapsed = Duration.zero;
@@ -116,8 +118,12 @@ class _PlayerScreenState extends State<PlayerScreen>
     playerCtrl.player.stream.playing.listen((playing) {
       if (playing) {
         _stopwatch.start();
+        // 開始播放 / 暫停後繼續：啟動自動隱藏計時器
+        resetHideTimer();
       } else {
         _stopwatch.stop();
+        // 暫停：同樣顯示控制列並啟動自動隱藏計時器
+        resetHideTimer();
       }
     });
 
@@ -186,8 +192,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       setState(() => showControls = true);
     }
     hideControlsTimer?.cancel();
-    hideControlsTimer = Timer(const Duration(milliseconds: 2500), () {
-      if (mounted && playerCtrl.player.state.playing) {
+    hideControlsTimer = Timer(const Duration(milliseconds: 1000), () {
+      if (mounted) {
         setState(() {
           showControls = false;
           isDanmuSettingsOpen = false; // 💥 4. 控制列隱藏時，自動把彈幕面板一起收起！
@@ -321,39 +327,21 @@ class _PlayerScreenState extends State<PlayerScreen>
     return KeyEventResult.ignored;
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final drawerWidth = (MediaQuery.sizeOf(context).width * 0.3).clamp(
-      360.0, // 👈 這裡就是 minWidth！
-      520.0, // 👈 這裡就是 maxWidth！
-    );
+  bool get _isDesktop =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.linux);
 
-    return DropTarget(
-      onDragDone: (details) {
-        playerCtrl.addFiles(details.files);
-      },
-      child: Focus(
-        autofocus: true,
-        onKeyEvent: _handleKeyEvent,
-        child: MouseRegion(
-          cursor: showControls
-              ? SystemMouseCursors.basic
-              : SystemMouseCursors.none,
-          onHover: (_) => resetHideTimer(),
-          child: Scaffold(
-            backgroundColor: Colors.black,
-            body: Stack(
-              children: [
-                // ================= 1. 影片 + 彈幕 + 控制列舞台 (可被側欄擠壓縮回) =================
-                AnimatedPositioned(
-                  duration: const Duration(milliseconds: 250),
-                  curve: Curves.easeInOut,
-                  top: 0,
-                  bottom: 0,
-                  left: 0,
-                  right: isSidebarOpen ? drawerWidth : 0, // 💥 側欄打開時，右邊自動內縮
-                  child: Stack(
-                    children: [
+  bool get _isMobilePlatform =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  // 影片 + 彈幕 + 手勢 + 控制列舞台 (橫式/直式共用)
+  Widget _buildStage({bool showSidebarToggle = true}) {
+    return Stack(
+      children: [
                       // 1.1 影片層
                       Center(
                         child: Video(
@@ -388,10 +376,16 @@ class _PlayerScreenState extends State<PlayerScreen>
                             onTap: () {
                               if (_isTouchUser) {
                                 // 📱 手機：單擊只「切換顯示/隱藏控制列」，絕不暫停！
-                                setState(() {
-                                  showControls = !showControls;
-                                  if (!showControls) isDanmuSettingsOpen = false;
-                                });
+                                if (showControls) {
+                                  hideControlsTimer?.cancel();
+                                  setState(() {
+                                    showControls = false;
+                                    isDanmuSettingsOpen = false;
+                                  });
+                                } else {
+                                  // 顯示後同樣啟動自動隱藏計時器
+                                  resetHideTimer();
+                                }
                               } else {
                                 // 💻 電腦滑鼠：單擊直接暫停/播放
                                 playerCtrl.player.playOrPause();
@@ -482,7 +476,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                         ),
 
                       // 1.5 控制層 (淡入淡出動畫)
-                      AnimatedOpacity(
+                      Listener(
+                        // 觸控/點擊控制列任何地方（含拖動進度條）都重設計時器
+                        behavior: HitTestBehavior.deferToChild,
+                        onPointerDown: (_) => resetHideTimer(),
+                        onPointerMove: (_) => resetHideTimer(),
+                        onPointerUp: (_) => resetHideTimer(),
+                        child: AnimatedOpacity(
                         opacity: showControls ? 1.0 : 0.0,
                         duration: const Duration(milliseconds: 300),
                         child: IgnorePointer(
@@ -491,6 +491,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                             playerCtrl: playerCtrl,
                             danmuCtrl: danmuCtrl,
                             isSidebarOpen: isSidebarOpen,
+                            showSidebarToggle: showSidebarToggle,
+                            compact: !showSidebarToggle,
                             onToggleSidebar: () =>
                                 setState(() => isSidebarOpen = !isSidebarOpen),
                             onToggleDanmuSettings: () => setState(
@@ -499,20 +501,40 @@ class _PlayerScreenState extends State<PlayerScreen>
                             onInteraction: resetHideTimer,
                           ),
                         ),
+                        ),
                       ),
 
                       // 1.6 彈幕設定面板
                       if (isDanmuSettingsOpen && showControls)
-                        Positioned(
-                          left: 20,
-                          bottom: 100,
-                          child: DanmuSettingsPanel(
-                            danmuCtrl: danmuCtrl,
-                            onClose: () =>
-                                setState(() => isDanmuSettingsOpen = false),
-                            onInteraction: resetHideTimer,
+                        if (!showSidebarToggle)
+                          // 📱 直式：影片區只有 16:9 高度，面板限制在影片區內並可捲動
+                          Positioned(
+                            left: 8,
+                            top: 4,
+                            bottom: 48, // 留給底部控制列
+                            child: Align(
+                              alignment: Alignment.bottomLeft,
+                              child: SingleChildScrollView(
+                                child: DanmuSettingsPanel(
+                                  danmuCtrl: danmuCtrl,
+                                  onClose: () =>
+                                      setState(() => isDanmuSettingsOpen = false),
+                                  onInteraction: resetHideTimer,
+                                ),
+                              ),
+                            ),
+                          )
+                        else
+                          Positioned(
+                            left: 20,
+                            bottom: 100,
+                            child: DanmuSettingsPanel(
+                              danmuCtrl: danmuCtrl,
+                              onClose: () =>
+                                  setState(() => isDanmuSettingsOpen = false),
+                              onInteraction: resetHideTimer,
+                            ),
                           ),
-                        ),
                       // 💥 1.7 影片資訊面板 (按下 I 鍵顯示)
                       if (isVideoInfoOpen)
                         Positioned.fill(
@@ -525,8 +547,81 @@ class _PlayerScreenState extends State<PlayerScreen>
                             ),
                           ),
                         ),
-                    ],
-                  ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final orientation = MediaQuery.orientationOf(context);
+    final isPortraitMobile =
+        _isMobilePlatform && orientation == Orientation.portrait;
+
+    // 📱 方向改變（手動旋轉或按鈕觸發）時，同步全螢幕狀態
+    if (_isMobilePlatform && _lastOrientation != orientation) {
+      final isFirst = _lastOrientation == null;
+      _lastOrientation = orientation;
+      if (!isFirst) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            playerCtrl.syncMobileFullScreen(
+              orientation == Orientation.landscape,
+            );
+          }
+        });
+      }
+    }
+    final drawerWidth = (MediaQuery.sizeOf(context).width * 0.3).clamp(
+      360.0, // 👈 這裡就是 minWidth！
+      520.0, // 👈 這裡就是 maxWidth！
+    );
+
+    return DropTarget(
+      onDragDone: (details) {
+        playerCtrl.addFiles(details.files);
+      },
+      child: Focus(
+        autofocus: true,
+        onKeyEvent: _handleKeyEvent,
+        child: MouseRegion(
+          cursor: showControls
+              ? SystemMouseCursors.basic
+              : SystemMouseCursors.none,
+          onHover: (_) => resetHideTimer(),
+          child: Scaffold(
+            backgroundColor: Colors.black,
+            body: isPortraitMobile
+                ? SafeArea(
+                    child: Column(
+                      children: [
+                        // 上方：固定 16:9 影片區
+                        SizedBox(
+                          width: double.infinity,
+                          // 高度固定 = 螢幕寬度 / 16 * 9
+                          height: MediaQuery.sizeOf(context).width / 16 * 9,
+                          child: _buildStage(showSidebarToggle: false),
+                        ),
+                        // 下方：播放清單
+                        Expanded(
+                          child: PlaylistDrawer(
+                            controller: playerCtrl,
+                            onClose: () {},
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : Stack(
+              children: [
+                // ================= 1. 影片 + 彈幕 + 控制列舞台 (可被側欄擠壓縮回) =================
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 250),
+                  curve: Curves.easeInOut,
+                  top: 0,
+                  bottom: 0,
+                  left: 0,
+                  right: isSidebarOpen ? drawerWidth : 0, // 💥 側欄打開時，右邊自動內縮
+                  child: _buildStage(),
                 ),
 
                 // ================= 2. 側邊抽屜本體 (💥 AnimatedPositioned 必須是 Stack 直屬子元件) =================
@@ -539,9 +634,25 @@ class _PlayerScreenState extends State<PlayerScreen>
                   width: drawerWidth,
                   child: PlaylistDrawer(
                     controller: playerCtrl,
+                    topInset: _isDesktop ? WindowButtons.height : 0,
                     onClose: () => setState(() => isSidebarOpen = false),
                   ),
                 ),
+
+                // ================= 3. 右上角視窗按鈕 (桌面版，跟隨控制列淡入淡出) =================
+                if (_isDesktop)
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: AnimatedOpacity(
+                      opacity: showControls ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 300),
+                      child: IgnorePointer(
+                        ignoring: !showControls,
+                        child: WindowButtons(playerCtrl: playerCtrl),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
