@@ -14,6 +14,7 @@ import 'package:window_manager/window_manager.dart';
 import '../models/video_item.dart';
 import '../models/video_folder.dart';
 import '../services/storage_service.dart';
+import '../services/thumbnail_service.dart';
 
 enum LoopMode {
   folder, // 💥 在同一個資料夾內循環 (最常用)
@@ -24,6 +25,8 @@ enum LoopMode {
 class PlayerController extends ChangeNotifier with WindowListener {
   late final Player player;
   late final VideoController videoController;
+  // 進度條 hover / 拖曳預覽縮圖
+  final ThumbnailService thumbnails = ThumbnailService();
 
   // 💥 核心：改以資料夾結構管理
   final List<VideoFolder> folders = [];
@@ -150,6 +153,9 @@ class PlayerController extends ChangeNotifier with WindowListener {
     }
     currentFolder = folder;
     currentVideo = item;
+    if (!_isMobile) {
+      thumbnails.setVideo(item.playablePath);
+    }
     _shuffleQueue.remove(item);
 
     // 💥 核心修正 1：在 open 之前先讀取歷史進度！
@@ -456,10 +462,9 @@ class PlayerController extends ChangeNotifier with WindowListener {
     final String? selectedDirectory = await FilePicker.getDirectoryPath();
     if (selectedDirectory != null) {
       debugPrint('pickFolder -> $selectedDirectory');
-      addFiles(
-        [XFile(selectedDirectory)],
-        folderName: _lastSegmentName(selectedDirectory),
-      );
+      addFiles([
+        XFile(selectedDirectory),
+      ], folderName: _lastSegmentName(selectedDirectory));
     }
   }
 
@@ -680,6 +685,7 @@ class PlayerController extends ChangeNotifier with WindowListener {
             defaultTargetPlatform == TargetPlatform.linux)) {
       windowManager.removeListener(this);
     }
+    thumbnails.dispose();
     player.dispose();
     super.dispose();
   }

@@ -41,6 +41,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool isDanmuSettingsOpen = false;
   bool isVideoInfoOpen = false;
   Timer? hideControlsTimer;
+  bool _hoverBar = false; // 滑鼠在上/下列時不倒數隱藏
   Orientation? _lastOrientation;
   String? _lastVideoPath;
 
@@ -187,15 +188,27 @@ class _PlayerScreenState extends State<PlayerScreen>
     super.dispose();
   }
 
+  void _onHoverBarChanged(bool hovering) {
+    _hoverBar = hovering;
+    if (hovering) {
+      hideControlsTimer?.cancel();
+    } else {
+      resetHideTimer();
+    }
+  }
+
   void resetHideTimer() {
     if (!showControls) {
       setState(() => showControls = true);
     }
     hideControlsTimer?.cancel();
+    // 滑鼠停在上/下列時不啟動計時器；離開時才重新倒數
+    if (_hoverBar) return;
     hideControlsTimer = Timer(const Duration(milliseconds: 1000), () {
       if (mounted) {
         setState(() {
           showControls = false;
+          _hoverBar = false;
           isDanmuSettingsOpen = false; // 💥 4. 控制列隱藏時，自動把彈幕面板一起收起！
         });
       }
@@ -499,6 +512,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                               () => isDanmuSettingsOpen = !isDanmuSettingsOpen,
                             ),
                             onInteraction: resetHideTimer,
+                            onHoverBarChanged: _onHoverBarChanged,
                           ),
                         ),
                         ),
@@ -649,7 +663,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                       duration: const Duration(milliseconds: 300),
                       child: IgnorePointer(
                         ignoring: !showControls,
-                        child: WindowButtons(playerCtrl: playerCtrl),
+                        child: MouseRegion(
+                          onEnter: (_) => _onHoverBarChanged(true),
+                          onExit: (_) => _onHoverBarChanged(false),
+                          child: WindowButtons(playerCtrl: playerCtrl),
+                        ),
                       ),
                     ),
                   ),

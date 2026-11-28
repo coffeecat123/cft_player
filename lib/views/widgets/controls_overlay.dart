@@ -18,6 +18,8 @@ class ControlsOverlay extends StatelessWidget {
   final VoidCallback onToggleSidebar;
   final VoidCallback onToggleDanmuSettings;
   final VoidCallback? onInteraction;
+  // 滑鼠進入 / 離開上下列 (用來暫停自動隱藏計時器)
+  final ValueChanged<bool>? onHoverBarChanged;
 
   const ControlsOverlay({
     super.key,
@@ -29,6 +31,7 @@ class ControlsOverlay extends StatelessWidget {
     required this.onToggleSidebar,
     required this.onToggleDanmuSettings,
     this.onInteraction,
+    this.onHoverBarChanged,
   });
 
   String _format(Duration d) {
@@ -115,10 +118,19 @@ class ControlsOverlay extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             // ================= Top Bar =================
-            _isDesktop ? DragToMoveArea(child: topBarContent) : topBarContent,
+            MouseRegion(
+              onEnter: (_) => onHoverBarChanged?.call(true),
+              onExit: (_) => onHoverBarChanged?.call(false),
+              child: _isDesktop
+                  ? DragToMoveArea(child: topBarContent)
+                  : topBarContent,
+            ),
 
             // ================= Bottom Bar =================
-            Container(
+            MouseRegion(
+              onEnter: (_) => onHoverBarChanged?.call(true),
+              onExit: (_) => onHoverBarChanged?.call(false),
+              child: Container(
               padding: EdgeInsets.symmetric(
                 horizontal: compact ? 10 : 16,
                 vertical: compact ? 4 : 20,
@@ -144,6 +156,14 @@ class ControlsOverlay extends StatelessWidget {
                         duration: dur,
                         danmus: danmuCtrl.allDanmus,
                         onSeek: (target) => player.seek(target),
+                        videoPath: playerCtrl.currentVideo?.playablePath,
+                        // 手機不開預覽縮圖 (省解碼器與耗電)，只顯示時間氣泡；
+                        // 桌面與平板 (最短邊 >= 600) 才開
+                        thumbnails:
+                            (_isDesktop ||
+                                MediaQuery.sizeOf(context).shortestSide >= 600)
+                            ? playerCtrl.thumbnails
+                            : null,
                       ),
                       Row(
                         children: [
@@ -258,6 +278,7 @@ class ControlsOverlay extends StatelessWidget {
                   );
                 },
               ),
+            ),
             ),
           ],
         );
