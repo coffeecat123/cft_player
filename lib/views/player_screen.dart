@@ -8,13 +8,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/foundation.dart'; 
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:media_kit/media_kit.dart' show VideoTrack;
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 
 import '../controllers/player_controller.dart';
 import '../controllers/danmu_controller.dart';
-import '../services/audio_handler.dart';
 import '../services/danmu_parser.dart';
 import '../painters/danmu_painter.dart';
 import 'widgets/controls_overlay.dart';
@@ -31,7 +29,7 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with SingleTickerProviderStateMixin {
   final playerCtrl = PlayerController();
   final danmuCtrl = DanmuController();
 
@@ -46,7 +44,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _hoverBar = false; // 滑鼠在上/下列時不倒數隱藏
   Orientation? _lastOrientation;
   String? _lastVideoPath;
-  PlayerAudioHandler? _audioHandler;
 
   Duration _lastElapsed = Duration.zero;
   double _lastPosSec = 0.0;
@@ -85,17 +82,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   @override
   void initState() {
     super.initState();
-
-    // 📱 手機背景播放：註冊系統媒體會話 (Android 前景服務 / iOS 鎖定畫面控制)
-    WidgetsBinding.instance.addObserver(this);
-    if (isMobilePlatform) {
-      PlayerAudioHandler.init(playerCtrl)
-          .then((h) => _audioHandler = h)
-          .catchError((Object e) {
-            debugPrint('AudioService init failed: $e');
-            return null;
-          });
-    }
 
     // 💥 1. 預加載所有 SVG 圖示進記憶體快取，點擊按鈕 0 延遲，徹底告別「卡一下」！
     Future.microtask(() async {
@@ -168,23 +154,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     playerCtrl.importNotice.addListener(_onImportNotice);
   }
 
-  // 📱 退到背景時關閉視訊輸出 (只留聲音)，回到前景再恢復。
-  // 否則 iOS 不允許在背景繼續渲染畫面，可能造成卡死或被系統終止。
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!isMobilePlatform) return;
-    switch (state) {
-      case AppLifecycleState.resumed:
-        playerCtrl.player.setVideoTrack(VideoTrack.auto());
-      case AppLifecycleState.paused:
-      case AppLifecycleState.hidden:
-        playerCtrl.player.setVideoTrack(VideoTrack.no());
-      case AppLifecycleState.inactive:
-      case AppLifecycleState.detached:
-        break;
-    }
-  }
-
   void _onImportNotice() {
     final msg = playerCtrl.importNotice.value;
     if (msg == null || !mounted) return;
@@ -237,8 +206,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     _arrowRightTimer?.cancel();
     playerCtrl.removeListener(_onVideoChanged);
     playerCtrl.importNotice.removeListener(_onImportNotice);
-    WidgetsBinding.instance.removeObserver(this);
-    _audioHandler?.disposeHandler();
     playerCtrl.dispose();
     danmuCtrl.dispose();
     hideControlsTimer?.cancel();

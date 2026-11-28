@@ -39,6 +39,7 @@ class PlaylistDrawer extends StatefulWidget {
 
 class _PlaylistDrawerState extends State<PlaylistDrawer> {
   bool isAscending = true;
+  bool _showSettings = false; // true 時側欄整個換成設定頁
 
   final ScrollController _scrollController = ScrollController();
   static const double _rowHeight = 48.0; // 💥 每行固定 48px，極致流暢與精確定位
@@ -129,6 +130,75 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
         _scrollController.jumpTo(safeOffset);
       }
     });
+  }
+
+  void _openSettings() => setState(() => _showSettings = true);
+
+  void _closeSettings() {
+    setState(() => _showSettings = false);
+    // 回到清單後，捲動位置會重置，重新定位到目前播放的影片
+    _scrollToActive(animated: false);
+  }
+
+  // 設定頁：整個取代 Library 介面，左上角返回
+  Widget _buildSettingsPage(BuildContext context) {
+    return Material(
+      color: const Color(0xEE1E1E1E),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(12, 12 + widget.topInset, 12, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  icon: const Icon(
+                    Icons.arrow_back,
+                    color: Colors.white,
+                    size: 32,
+                  ),
+                  tooltip: "Back",
+                  onPressed: _closeSettings,
+                ),
+                const SizedBox(width: 4),
+                const Text(
+                  "Settings",
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            const Divider(color: Colors.white24, height: 1),
+            Expanded(
+              child: ListView(
+                children: [
+                  ListTile(
+                    leading: const Icon(
+                      Icons.delete_sweep_outlined,
+                      color: Colors.redAccent,
+                    ),
+                    title: const Text(
+                      "Clear all folders",
+                      style: TextStyle(color: Colors.redAccent),
+                    ),
+                    subtitle: const Text(
+                      "Remove every folder and video from the playlist",
+                      style: TextStyle(color: Colors.white54, fontSize: 12),
+                    ),
+                    enabled: widget.controller.folders.isNotEmpty,
+                    onTap: () => _showClearAllConfirm(context),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _showClearAllConfirm(BuildContext context) {
@@ -346,6 +416,8 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
+        if (_showSettings) return _buildSettingsPage(context);
+
         // 💥 核心機制：動態生成目前的扁平化渲染列表
         final List<_DrawerRowItem> displayRows = [];
         for (var f in widget.controller.folders) {
@@ -458,15 +530,15 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                       },
                     ),
 
-                    // 一鍵清空
+                    // 設定
                     IconButton(
                       icon: const Icon(
-                        Icons.delete_sweep_outlined,
+                        Icons.settings_outlined,
                         color: Colors.white70,
                         size: 32,
                       ),
-                      tooltip: "Clear all",
-                      onPressed: () => _showClearAllConfirm(context),
+                      tooltip: "Settings",
+                      onPressed: _openSettings,
                     ),
                   ],
                 ),
@@ -559,8 +631,13 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                         borderRadius: BorderRadius.circular(6),
                         child: child,
                       ),
-                      onReorder: (oldIndex, newIndex) =>
-                          _onReorder(displayRows, oldIndex, newIndex),
+                      // onReorderItem 的 newIndex 已扣掉被拖的那一項；
+                      // _onReorder 使用的是未調整的「插入位置」，所以這裡還原
+                      onReorderItem: (oldIndex, newIndex) => _onReorder(
+                        displayRows,
+                        oldIndex,
+                        newIndex > oldIndex ? newIndex + 1 : newIndex,
+                      ),
                       itemBuilder: (context, index) {
                         final item = displayRows[index];
                         final rowKey = ObjectKey(
