@@ -3,7 +3,7 @@
 import 'video_item.dart';
 
 class VideoFolder {
-  final String name;             // 資料夾名稱 (例如: "進擊的巨人 Season 1")
+  String name;             // 資料夾名稱 (例如: "進擊的巨人 Season 1")
   final List<VideoItem> videos;  // 該資料夾內的影片
   bool isExpanded;               // 是否展開
 

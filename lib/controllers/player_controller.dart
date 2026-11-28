@@ -370,18 +370,61 @@ class PlayerController extends ChangeNotifier with WindowListener {
         v.isMissing = !File(v.videoFile.path).existsSync();
       }
     }
+    // 正在播放的影片檔案不見了：停止播放 (畫面層會一併關閉彈幕)
+    if (currentVideo != null && currentVideo!.isMissing) {
+      player.stop();
+    }
     notifyListeners();
   }
 
-  // 從清單移除所有遺失的檔案 (空資料夾一併移除)
-  void removeMissing() {
-    for (final f in folders) {
-      f.videos.removeWhere((v) => v.isMissing && v != currentVideo);
+  // 從清單移除遺失的檔案 (空資料夾一併移除)。[folder] 有值時只處理該資料夾。
+  void removeMissing({VideoFolder? folder}) {
+    final targets = folder != null ? [folder] : List.of(folders);
+    for (final f in targets) {
+      f.videos.removeWhere((v) => v.isMissing);
     }
-    folders.removeWhere((f) => f.videos.isEmpty && f != currentFolder);
+    folders.removeWhere((f) => f.videos.isEmpty);
+
+    // 正在播放的影片被移除了
+    final cur = currentVideo;
+    if (cur != null && !folders.any((f) => f.videos.contains(cur))) {
+      currentVideo = null;
+      currentFolder = null;
+      player.stop();
+    }
     _resetShuffleQueue();
     _save();
     notifyListeners();
+  }
+
+  // 從清單移除單一影片 (不會刪除實際檔案)；資料夾變空時一併移除
+  void removeVideo(VideoFolder folder, VideoItem video) {
+    folder.videos.remove(video);
+    if (folder.videos.isEmpty) folders.remove(folder);
+
+    if (currentVideo == video) {
+      currentVideo = null;
+      if (!folders.contains(currentFolder)) currentFolder = null;
+      player.stop();
+    }
+    _shuffleQueue.remove(video);
+    _save();
+    notifyListeners();
+  }
+
+  // 重新命名資料夾；回傳 false 代表名稱空白或與其他資料夾重複
+  bool renameFolder(VideoFolder folder, String newName) {
+    final name = newName.trim();
+    if (name.isEmpty) return false;
+    if (name == folder.name) return true;
+    if (folders.any((f) => f != folder && f.name == name)) {
+      importNotice.value = '已有同名資料夾：$name';
+      return false;
+    }
+    folder.name = name;
+    _save();
+    notifyListeners();
+    return true;
   }
 
   // 清空所有資料夾
@@ -441,7 +484,7 @@ class PlayerController extends ChangeNotifier with WindowListener {
             // iOS / iPadOS 的資料夾需要 security-scoped 存取權)
             debugPrint('listSync failed for ${dir.path}: $e');
             importNotice.value =
-                '[DEBUG] 無法讀取資料夾「$groupName」\n錯誤：$e';
+                '無法讀取資料夾「$groupName」(系統沒有開放存取權限)，請改用 Add files 選取影片，再用資料夾選單重新命名';
           }
         } else {
           // 是單檔，以父資料夾名稱分組
@@ -564,13 +607,6 @@ class PlayerController extends ChangeNotifier with WindowListener {
 
     await _ensureAndroidStorageAccess();
 
-    // 💥 [暫時除錯] iOS / iPadOS 顯示選到的原始路徑，用來查資料夾名稱問題
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
-      importNotice.value =
-          '[DEBUG] path=$selectedDirectory\n'
-          'exists=${Directory(selectedDirectory).existsSync()} '
-          'name=${_lastSegmentName(selectedDirectory)}';
-    }
     addFiles(
       [XFile(selectedDirectory)],
       folderName: _lastSegmentName(selectedDirectory),

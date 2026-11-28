@@ -171,7 +171,14 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _onVideoChanged() async {
     final cur = playerCtrl.currentVideo;
-    if (cur == null) return;
+    // 沒有影片 (被移除) 或檔案已遺失：關閉彈幕
+    if (cur == null || cur.isMissing) {
+      if (_lastVideoPath != null) {
+        _lastVideoPath = null;
+        danmuCtrl.clear();
+      }
+      return;
+    }
     if (cur.videoFile.path == _lastVideoPath) return;
     _lastVideoPath = cur.videoFile.path;
 

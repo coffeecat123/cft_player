@@ -203,6 +203,60 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
     );
   }
 
+  void _showRenameFolderDialog(BuildContext context, VideoFolder folder) {
+    final textCtrl = TextEditingController(text: folder.name);
+    textCtrl.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: textCtrl.text.length,
+    );
+
+    void submit(BuildContext ctx) {
+      if (widget.controller.renameFolder(folder, textCtrl.text)) {
+        Navigator.pop(ctx);
+      }
+    }
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xEE252525),
+        title: const Text(
+          "Rename folder",
+          style: TextStyle(color: Colors.white, fontSize: 18),
+        ),
+        content: TextField(
+          controller: textCtrl,
+          autofocus: true,
+          style: const TextStyle(color: Colors.white),
+          cursorColor: Colors.redAccent,
+          decoration: const InputDecoration(
+            enabledBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: Colors.white38),
+            ),
+            focusedBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: Colors.redAccent),
+            ),
+          ),
+          onSubmitted: (_) => submit(ctx),
+        ),
+        actions: [
+          TextButton(
+            child: const Text(
+              "Cancel",
+              style: TextStyle(color: Colors.white60),
+            ),
+            onPressed: () => Navigator.pop(ctx),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            child: const Text("Rename"),
+            onPressed: () => submit(ctx),
+          ),
+        ],
+      ),
+    ).whenComplete(textCtrl.dispose);
+  }
+
   void _showDeleteFolderConfirm(BuildContext context, VideoFolder folder) {
     showDialog(
       context: context,
@@ -501,22 +555,93 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                                     ),
                                   ),
                                   const SizedBox(width: 4),
-                                  IconButton(
+                                  PopupMenuButton<String>(
                                     icon: const Icon(
-                                      Icons.delete_outline,
-                                      color: Colors.white38,
-                                      size: 18,
+                                      Icons.more_horiz,
+                                      color: Colors.white54,
+                                      size: 20,
                                     ),
-                                    tooltip: "Remove folder",
+                                    tooltip: "Folder options",
                                     padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(
-                                      minWidth: 32,
-                                      minHeight: 32,
-                                    ),
-                                    onPressed: () => _showDeleteFolderConfirm(
-                                      context,
-                                      folder,
-                                    ),
+                                    color: const Color(0xFF2A2A2A),
+                                    onSelected: (v) {
+                                      switch (v) {
+                                        case 'rename':
+                                          _showRenameFolderDialog(
+                                            context,
+                                            folder,
+                                          );
+                                        case 'missing':
+                                          widget.controller.removeMissing(
+                                            folder: folder,
+                                          );
+                                        case 'delete':
+                                          _showDeleteFolderConfirm(
+                                            context,
+                                            folder,
+                                          );
+                                      }
+                                    },
+                                    itemBuilder: (_) => [
+                                      const PopupMenuItem(
+                                        value: 'rename',
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              Icons.edit_outlined,
+                                              color: Colors.white70,
+                                              size: 18,
+                                            ),
+                                            SizedBox(width: 10),
+                                            Text(
+                                              "Rename",
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (folder.videos.any((v) => v.isMissing))
+                                        const PopupMenuItem(
+                                          value: 'missing',
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                Icons.error_outline,
+                                                color: Colors.amberAccent,
+                                                size: 18,
+                                              ),
+                                              SizedBox(width: 10),
+                                              Text(
+                                                "Remove missing files",
+                                                style: TextStyle(
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      const PopupMenuItem(
+                                        value: 'delete',
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              Icons.delete_outline,
+                                              color: Colors.redAccent,
+                                              size: 18,
+                                            ),
+                                            SizedBox(width: 10),
+                                            Text(
+                                              "Remove folder",
+                                              style: TextStyle(
+                                                color: Colors.redAccent,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
@@ -557,8 +682,11 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                                     : null,
                               ),
                             ),
-                            trailing: video.isMissing
-                                ? const Tooltip(
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (video.isMissing)
+                                  const Tooltip(
                                     message: "File missing",
                                     child: Icon(
                                       Icons.error_outline,
@@ -566,13 +694,53 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                                       size: 18,
                                     ),
                                   )
-                                : video.xmlFile != null
-                                ? SvgPicture.asset(
+                                else if (video.xmlFile != null)
+                                  SvgPicture.asset(
                                     'assets/icons/danmu_on.svg',
                                     width: 16,
                                     height: 16,
-                                  )
-                                : null,
+                                  ),
+                                PopupMenuButton<String>(
+                                  icon: const Icon(
+                                    Icons.more_horiz,
+                                    color: Colors.white38,
+                                    size: 18,
+                                  ),
+                                  tooltip: "Video options",
+                                  padding: EdgeInsets.zero,
+                                  color: const Color(0xFF2A2A2A),
+                                  onSelected: (v) {
+                                    if (v == 'remove') {
+                                      widget.controller.removeVideo(
+                                        folder,
+                                        video,
+                                      );
+                                    }
+                                  },
+                                  itemBuilder: (_) => const [
+                                    PopupMenuItem(
+                                      value: 'remove',
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            Icons.delete_outline,
+                                            color: Colors.redAccent,
+                                            size: 18,
+                                          ),
+                                          SizedBox(width: 10),
+                                          Text(
+                                            "Remove from playlist",
+                                            style: TextStyle(
+                                              color: Colors.redAccent,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
                             onTap: () =>
                                 widget.controller.playVideo(folder, video),
                           );
