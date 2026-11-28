@@ -412,6 +412,34 @@ class PlayerController extends ChangeNotifier with WindowListener {
     notifyListeners();
   }
 
+  // 調整資料夾順序：移到第 [insertAt] 個位置 (以「移除自己後」的清單計算)
+  void moveFolder(VideoFolder folder, int insertAt) {
+    if (!folders.remove(folder)) return;
+    folders.insert(insertAt.clamp(0, folders.length), folder);
+    _save();
+    notifyListeners();
+  }
+
+  // 移動影片到 [toFolder]，放在 [after] 之後 (null 代表放最前面)；可跨資料夾
+  void moveVideo(VideoItem video, VideoFolder toFolder, {VideoItem? after}) {
+    final from = folders.firstWhere(
+      (f) => f.videos.contains(video),
+      orElse: () => toFolder,
+    );
+    from.videos.remove(video);
+    final idx = after == null ? 0 : toFolder.videos.indexOf(after) + 1;
+    toFolder.videos.insert(idx.clamp(0, toFolder.videos.length), video);
+
+    // 來源資料夾被搬空就移除
+    if (from != toFolder && from.videos.isEmpty) folders.remove(from);
+    // 正在播放的影片換了資料夾：同步目前資料夾，循環範圍才會正確
+    if (currentVideo == video) currentFolder = toFolder;
+
+    _resetShuffleQueue();
+    _save();
+    notifyListeners();
+  }
+
   // 重新命名資料夾；回傳 false 代表名稱空白或與其他資料夾重複
   bool renameFolder(VideoFolder folder, String newName) {
     final name = newName.trim();

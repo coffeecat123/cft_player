@@ -167,6 +167,56 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
     );
   }
 
+  // 💥 拖移排序：rows 為目前的扁平列表，oldIndex / newIndex 為 ReorderableListView 原始索引
+  void _onReorder(List<_DrawerRowItem> rows, int oldIndex, int newIndex) {
+    final moved = rows[oldIndex];
+    final ctrl = widget.controller;
+
+    if (moved is _FolderHeaderRow) {
+      // 找出「其他資料夾」各自的區塊 [start, end)，依落點決定插入位置
+      var insertAt = 0;
+      var i = 0;
+      while (i < rows.length) {
+        final row = rows[i];
+        var end = i + 1;
+        while (end < rows.length && rows[end] is _VideoItemRow) {
+          end++;
+        }
+        if (row is _FolderHeaderRow && row.folder != moved.folder) {
+          final before =
+              newIndex >= end ||
+              // 落在該資料夾區塊內：往下拖視為放在它後面，往上拖視為放在它前面
+              (newIndex > i && newIndex < end && newIndex > oldIndex);
+          if (before) insertAt++;
+        }
+        i = end;
+      }
+      ctrl.moveFolder(moved.folder, insertAt);
+      return;
+    }
+
+    if (moved is _VideoItemRow) {
+      // 往落點上方找第一個「不是被拖的那列」：是標題 -> 放該資料夾最前；是影片 -> 放它後面
+      VideoFolder? target;
+      VideoItem? after;
+      for (var i = newIndex - 1; i >= 0; i--) {
+        final row = rows[i];
+        if (i == oldIndex) continue;
+        if (row is _FolderHeaderRow) {
+          target = row.folder;
+          break;
+        }
+        if (row is _VideoItemRow) {
+          target = row.folder;
+          after = row.video;
+          break;
+        }
+      }
+      target ??= ctrl.folders.first;
+      ctrl.moveVideo(moved.video, target, after: after);
+    }
+  }
+
   void _showRemoveMissingConfirm(BuildContext context) {
     final n = widget.controller.missingVideosCount;
     showDialog(
@@ -497,13 +547,29 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                     child: Material(
                       type: MaterialType.transparency,
                       clipBehavior: Clip.hardEdge,
-                      child: ListView.builder(
-                      controller: _scrollController,
+                      child: ReorderableListView.builder(
+                      scrollController: _scrollController,
                       itemCount:
                           displayRows.length, // 💥 真實扁平項目數量，滾動條比例 100% 精準！
                       itemExtent: _rowHeight, // 💥 嚴格鎖定 48px，徹底杜絕抽搐與跳動！
+                      // 長按整列即可拖移 (資料夾調整順序；影片可在資料夾內 / 跨資料夾移動)
+                      buildDefaultDragHandles: false,
+                      proxyDecorator: (child, index, animation) => Material(
+                        color: const Color(0xFF3A3A3A),
+                        elevation: 6,
+                        borderRadius: BorderRadius.circular(6),
+                        child: child,
+                      ),
+                      onReorder: (oldIndex, newIndex) =>
+                          _onReorder(displayRows, oldIndex, newIndex),
                       itemBuilder: (context, index) {
                         final item = displayRows[index];
+                        final rowKey = ObjectKey(
+                          item is _FolderHeaderRow
+                              ? item.folder
+                              : (item as _VideoItemRow).video,
+                        );
+                        Widget buildInner() {
 
                         // 1. 渲染資料夾標題行
                         if (item is _FolderHeaderRow) {
@@ -747,6 +813,13 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                         }
 
                         return const SizedBox();
+                        }
+
+                        return ReorderableDelayedDragStartListener(
+                          key: rowKey,
+                          index: index,
+                          child: buildInner(),
+                        );
                       },
                     ),
                     ),
