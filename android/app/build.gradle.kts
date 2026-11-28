@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.cft_player"
+    namespace = "com.coffeecat.cftplayer"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -14,7 +14,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.cft_player"
+        applicationId = "com.coffeecat.cftplayer"
         minSdk = flutter.minSdkVersion
         targetSdk = 36
         

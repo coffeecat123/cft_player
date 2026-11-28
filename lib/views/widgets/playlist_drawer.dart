@@ -487,7 +487,7 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                           color: Colors.white,
                         ),
                       ),
-                      Flexible(
+                      Expanded(
                         child: Text(
                           " (${widget.controller.folders.length} folders, ${widget.controller.totalVideosCount} files)",
                           overflow: TextOverflow.ellipsis,
@@ -497,7 +497,6 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                           ),
                         ),
                       ),
-                      const Spacer(),
                       // 重新檢查檔案是否還在
                       IconButton(
                         icon: const Icon(
@@ -523,7 +522,7 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                           ),
                           icon: const Icon(Icons.error_outline, size: 16),
                           label: Text(
-                            "Remove ${widget.controller.missingVideosCount} missing",
+                            "${widget.controller.missingVideosCount} missing",
                             style: const TextStyle(fontSize: 12),
                           ),
                           onPressed: () =>
