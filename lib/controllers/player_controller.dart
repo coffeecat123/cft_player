@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:cross_file/cross_file.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -27,6 +28,8 @@ class PlayerController extends ChangeNotifier with WindowListener {
   late final VideoController videoController;
   // 進度條 hover / 拖曳預覽縮圖
   final ThumbnailService thumbnails = ThumbnailService();
+  // 匯入失敗 / 沒有可匯入影片時的提示 (由畫面層顯示 SnackBar)
+  final ValueNotifier<String?> importNotice = ValueNotifier(null);
 
   // 💥 核心：改以資料夾結構管理
   final List<VideoFolder> folders = [];
@@ -97,7 +100,7 @@ class PlayerController extends ChangeNotifier with WindowListener {
     if (currentFolder == null || currentFolder!.videos.isEmpty) return;
 
     // 將該資料夾內的所有影片複製一份並打亂順序
-    _shuffleQueue.addAll(currentFolder!.videos);
+    _shuffleQueue.addAll(currentFolder!.videos.where((v) => !v.isMissing));
     _shuffleQueue.shuffle(_random);
 
     // 防呆：避免洗牌後第一首剛好又是目前正在播的同一首
@@ -139,6 +142,15 @@ class PlayerController extends ChangeNotifier with WindowListener {
     bool autoPlay = true,
     bool recordHistory = true,
   }) async {
+    // 0. 檔案不見了：標記為遺失並提示，不嘗試播放
+    if (!kIsWeb && !File(item.videoFile.path).existsSync()) {
+      item.isMissing = true;
+      importNotice.value = '找不到檔案：${item.name}\n(可能已被移動或刪除)';
+      notifyListeners();
+      return;
+    }
+    item.isMissing = false;
+
     // 1. 換片前，先存舊影片的進度
     _saveCurrentProgress();
 
@@ -153,9 +165,7 @@ class PlayerController extends ChangeNotifier with WindowListener {
     }
     currentFolder = folder;
     currentVideo = item;
-    if (!_isMobile) {
-      thumbnails.setVideo(item.playablePath);
-    }
+    thumbnails.setVideo(item.playablePath);
     _shuffleQueue.remove(item);
 
     // 💥 核心修正 1：在 open 之前先讀取歷史進度！
@@ -208,21 +218,33 @@ class PlayerController extends ChangeNotifier with WindowListener {
       return;
     }
 
-    // 順序播放模式
+    // 順序播放模式 (跳過遺失的檔案)
     final curIdx = vids.indexOf(currentVideo!);
-    if (curIdx != -1 && curIdx + 1 < vids.length) {
-      playVideo(currentFolder!, vids[curIdx + 1]);
+    final next = _scan(vids, curIdx + 1, 1);
+    if (next != null) {
+      playVideo(currentFolder!, next);
+    } else if (loopMode == LoopMode.folder) {
+      final first = _scan(vids, 0, 1);
+      if (first != null) playVideo(currentFolder!, first);
     } else {
-      if (loopMode == LoopMode.folder) {
-        playVideo(currentFolder!, vids.first);
-      } else {
-        final fIdx = folders.indexOf(currentFolder!);
-        final nextFIdx = (fIdx + 1) % folders.length;
-        if (folders[nextFIdx].videos.isNotEmpty) {
-          playVideo(folders[nextFIdx], folders[nextFIdx].videos.first);
+      final fIdx = folders.indexOf(currentFolder!);
+      for (var i = 1; i <= folders.length; i++) {
+        final f = folders[(fIdx + i) % folders.length];
+        final first = _scan(f.videos, 0, 1);
+        if (first != null) {
+          playVideo(f, first);
+          break;
         }
       }
     }
+  }
+
+  // 從 [start] 往 [step] 方向找第一個檔案沒遺失的影片
+  VideoItem? _scan(List<VideoItem> vids, int start, int step) {
+    for (var i = start; i >= 0 && i < vids.length; i += step) {
+      if (!vids[i].isMissing) return vids[i];
+    }
+    return null;
   }
 
   // 💥 8. 播放上一首 (隨機模式下精確回退到上一首播過的歌！)
@@ -245,16 +267,20 @@ class PlayerController extends ChangeNotifier with WindowListener {
     if (vids.isEmpty) return;
 
     final curIdx = vids.indexOf(currentVideo!);
-    if (curIdx > 0) {
-      playVideo(currentFolder!, vids[curIdx - 1]);
+    final prev = _scan(vids, curIdx - 1, -1);
+    if (prev != null) {
+      playVideo(currentFolder!, prev);
+    } else if (loopMode == LoopMode.folder) {
+      final last = _scan(vids, vids.length - 1, -1);
+      if (last != null) playVideo(currentFolder!, last);
     } else {
-      if (loopMode == LoopMode.folder) {
-        playVideo(currentFolder!, vids.last);
-      } else {
-        final fIdx = folders.indexOf(currentFolder!);
-        final prevFIdx = (fIdx - 1 + folders.length) % folders.length;
-        if (folders[prevFIdx].videos.isNotEmpty) {
-          playVideo(folders[prevFIdx], folders[prevFIdx].videos.last);
+      final fIdx = folders.indexOf(currentFolder!);
+      for (var i = 1; i <= folders.length; i++) {
+        final f = folders[(fIdx - i + folders.length * 2) % folders.length];
+        final last = _scan(f.videos, f.videos.length - 1, -1);
+        if (last != null) {
+          playVideo(f, last);
+          break;
         }
       }
     }
@@ -331,6 +357,33 @@ class PlayerController extends ChangeNotifier with WindowListener {
     notifyListeners();
   }
 
+  int get missingVideosCount => folders.fold(
+    0,
+    (sum, f) => sum + f.videos.where((v) => v.isMissing).length,
+  );
+
+  // 重新檢查所有檔案是否還在 (遺失的會標記，回來的會恢復)
+  void refreshMissing() {
+    if (kIsWeb) return;
+    for (final f in folders) {
+      for (final v in f.videos) {
+        v.isMissing = !File(v.videoFile.path).existsSync();
+      }
+    }
+    notifyListeners();
+  }
+
+  // 從清單移除所有遺失的檔案 (空資料夾一併移除)
+  void removeMissing() {
+    for (final f in folders) {
+      f.videos.removeWhere((v) => v.isMissing && v != currentVideo);
+    }
+    folders.removeWhere((f) => f.videos.isEmpty && f != currentFolder);
+    _resetShuffleQueue();
+    _save();
+    notifyListeners();
+  }
+
   // 清空所有資料夾
   void clearAllFolders() {
     folders.clear();
@@ -346,10 +399,12 @@ class PlayerController extends ChangeNotifier with WindowListener {
   bool _isTempPath(String path) {
     final p = path.replaceAll('\\', '/').toLowerCase();
     return p.contains('/cache/') ||
+        p.contains('/caches/') || // iOS / iPadOS: Library/Caches
+        p.contains('/tmp/') || // iOS / iPadOS: <App>/tmp
+        p.contains('/temp/') ||
         p.contains('/file_picker/') ||
         p.contains('/appdata/local/temp/') ||
-        p.startsWith('/tmp/') ||
-        p.startsWith('/data/user/') && p.contains('/cache');
+        p.contains('/inbox/'); // iOS 「用其他 App 開啟」的暫存
   }
 
   // 從路徑 / content URI 取出乾淨的資料夾名稱
@@ -382,8 +437,11 @@ class PlayerController extends ChangeNotifier with WindowListener {
               folderGroups.putIfAbsent(groupName, () => []).add(XFile(f.path));
             }
           } catch (e) {
-            // 權限不足時會走到這裡 (Android 需要影片/儲存空間權限)
+            // 權限不足時會走到這裡 (Android 需要影片/儲存空間權限；
+            // iOS / iPadOS 的資料夾需要 security-scoped 存取權)
             debugPrint('listSync failed for ${dir.path}: $e');
+            importNotice.value =
+                '無法讀取資料夾「$groupName」(沒有存取權限)，請改用 Add files 選取影片';
           }
         } else {
           // 是單檔，以父資料夾名稱分組
@@ -445,27 +503,77 @@ class PlayerController extends ChangeNotifier with WindowListener {
           }
         }
 
-        final alreadyExists = folder.videos.any((v) => v.name == media.name);
-        if (!alreadyExists) {
+        final existingIdx = folder.videos.indexWhere(
+          (v) => v.name == media.name,
+        );
+        if (existingIdx == -1) {
           folder.videos.add(
             VideoItem(videoFile: media, xmlFile: xml, name: media.name),
+          );
+        } else if (folder.videos[existingIdx].isMissing) {
+          // 原本遺失的項目：重新匯入同名檔案時直接接回新路徑
+          folder.videos[existingIdx] = VideoItem(
+            videoFile: media,
+            xmlFile: xml,
+            name: media.name,
           );
         }
       }
     });
 
+    if (folderGroups.isEmpty && importNotice.value == null && inputFiles.isNotEmpty) {
+      importNotice.value = '沒有讀到任何檔案';
+    } else if (importNotice.value == null &&
+        !folderGroups.values.any(
+          (fs) => fs.any(
+            (f) => supportedExts.any((e) => f.name.toLowerCase().endsWith(e)),
+          ),
+        )) {
+      importNotice.value = '資料夾內沒有支援的影片或音訊檔';
+    }
+
     _save();
     notifyListeners();
   }
 
+  // Android：選到的是真實路徑 (/storage/emulated/0/...)，但 App 沒有權限就列不出檔案。
+  // 優先要「所有檔案存取」(才讀得到 .xml 彈幕)，被拒絕再退回影片 / 音訊權限。
+  Future<void> _ensureAndroidStorageAccess() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (await Permission.manageExternalStorage.isGranted) return;
+    final r = await Permission.manageExternalStorage.request();
+    if (r.isGranted) return;
+    final results = await [
+      Permission.videos,
+      Permission.audio,
+      Permission.storage,
+    ].request();
+    final ok = results.values.any((s) => s.isGranted || s.isLimited);
+    if (!ok) {
+      importNotice.value = '沒有儲存空間權限，無法讀取資料夾內容';
+    } else {
+      importNotice.value = '未開啟「所有檔案存取」，.xml 彈幕檔可能讀不到';
+    }
+  }
+
   Future<void> pickFolder() async {
     final String? selectedDirectory = await FilePicker.getDirectoryPath();
-    if (selectedDirectory != null) {
-      debugPrint('pickFolder -> $selectedDirectory');
-      addFiles([
-        XFile(selectedDirectory),
-      ], folderName: _lastSegmentName(selectedDirectory));
+    if (selectedDirectory == null) return;
+    debugPrint('pickFolder -> $selectedDirectory');
+
+    await _ensureAndroidStorageAccess();
+
+    // 💥 [暫時除錯] iOS / iPadOS 顯示選到的原始路徑，用來查資料夾名稱問題
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      importNotice.value =
+          '[DEBUG] path=$selectedDirectory\n'
+          'exists=${Directory(selectedDirectory).existsSync()} '
+          'name=${_lastSegmentName(selectedDirectory)}';
     }
+    addFiles(
+      [XFile(selectedDirectory)],
+      folderName: _lastSegmentName(selectedDirectory),
+    );
   }
 
   Future<void> pickFiles() async {
@@ -534,18 +642,24 @@ class PlayerController extends ChangeNotifier with WindowListener {
         final xmlPath = rawV['xmlPath'] as String?;
         final vName = rawV['name'] as String;
 
-        if (!kIsWeb && File(videoPath).existsSync()) {
-          final vid = XFile(videoPath);
-          XFile? xml;
-          if (xmlPath != null && File(xmlPath).existsSync())
-            xml = XFile(xmlPath);
+        final exists = kIsWeb || File(videoPath).existsSync();
+        final vid = XFile(videoPath);
+        XFile? xml;
+        if (exists && !kIsWeb && xmlPath != null && File(xmlPath).existsSync()) {
+          xml = XFile(xmlPath);
+        }
 
-          final item = VideoItem(videoFile: vid, xmlFile: xml, name: vName);
-          vids.add(item);
+        // 💥 遺失的檔案也保留在清單中 (標示遺失)，檔案回來後即自動恢復
+        final item = VideoItem(
+          videoFile: vid,
+          xmlFile: xml,
+          name: vName,
+          isMissing: !exists,
+        );
+        vids.add(item);
 
-          if (savedVideoPath != null && videoPath == savedVideoPath) {
-            targetVideo = item;
-          }
+        if (savedVideoPath != null && videoPath == savedVideoPath) {
+          targetVideo = item;
         }
       }
 
@@ -565,9 +679,22 @@ class PlayerController extends ChangeNotifier with WindowListener {
     }
 
     if (folders.isNotEmpty) {
-      targetFolder ??= folders.first;
-      targetVideo ??= targetFolder.videos.first;
-      await playVideo(targetFolder, targetVideo, autoPlay: false);
+      // 上次播放的影片若已遺失，改選第一部還存在的影片
+      if (targetVideo == null || targetVideo.isMissing) {
+        targetFolder = null;
+        targetVideo = null;
+        for (final f in folders) {
+          final v = _scan(f.videos, 0, 1);
+          if (v != null) {
+            targetFolder = f;
+            targetVideo = v;
+            break;
+          }
+        }
+      }
+      if (targetFolder != null && targetVideo != null) {
+        await playVideo(targetFolder, targetVideo, autoPlay: false);
+      }
     }
 
     notifyListeners();
@@ -686,6 +813,7 @@ class PlayerController extends ChangeNotifier with WindowListener {
       windowManager.removeListener(this);
     }
     thumbnails.dispose();
+    importNotice.dispose();
     player.dispose();
     super.dispose();
   }

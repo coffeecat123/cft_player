@@ -151,6 +151,22 @@ class _PlayerScreenState extends State<PlayerScreen>
     _ticker.start();
 
     playerCtrl.addListener(_onVideoChanged);
+    playerCtrl.importNotice.addListener(_onImportNotice);
+  }
+
+  void _onImportNotice() {
+    final msg = playerCtrl.importNotice.value;
+    if (msg == null || !mounted) return;
+    playerCtrl.importNotice.value = null;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: SelectableText(msg),
+        behavior: SnackBarBehavior.floating,
+        // 除錯訊息停久一點，方便截圖 / 複製
+        duration: Duration(seconds: msg.startsWith('[DEBUG]') ? 30 : 4),
+        showCloseIcon: true,
+      ),
+    );
   }
 
   void _onVideoChanged() async {
@@ -182,6 +198,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _stopwatch.stop();
     _arrowRightTimer?.cancel();
     playerCtrl.removeListener(_onVideoChanged);
+    playerCtrl.importNotice.removeListener(_onImportNotice);
     playerCtrl.dispose();
     danmuCtrl.dispose();
     hideControlsTimer?.cancel();

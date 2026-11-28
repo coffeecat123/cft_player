@@ -8,6 +8,7 @@ class VideoItem {
   double duration;
   double lastPosition;
   bool isFinished;
+  bool isMissing; // 檔案不存在 (被移動 / 刪除 / 儲存裝置未掛載)
   int? lastUpdated;
 
   VideoItem({
@@ -17,6 +18,7 @@ class VideoItem {
     this.duration = 0.0,
     this.lastPosition = 0.0,
     this.isFinished = false,
+    this.isMissing = false,
     this.lastUpdated,
   });
   

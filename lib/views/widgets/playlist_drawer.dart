@@ -167,6 +167,42 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
     );
   }
 
+  void _showRemoveMissingConfirm(BuildContext context) {
+    final n = widget.controller.missingVideosCount;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xEE252525),
+        title: const Text(
+          "Remove missing files?",
+          style: TextStyle(color: Colors.white, fontSize: 18),
+        ),
+        content: Text(
+          "Remove $n missing item(s) from the playlist? "
+          "Files themselves are not touched.",
+          style: const TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            child: const Text(
+              "Cancel",
+              style: TextStyle(color: Colors.white60),
+            ),
+            onPressed: () => Navigator.pop(ctx),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            child: const Text("Remove"),
+            onPressed: () {
+              Navigator.pop(ctx);
+              widget.controller.removeMissing();
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showDeleteFolderConfirm(BuildContext context, VideoFolder folder) {
     showDialog(
       context: context,
@@ -347,13 +383,48 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                           color: Colors.white,
                         ),
                       ),
-                      Text(
-                        " (${widget.controller.folders.length} folders, ${widget.controller.totalVideosCount} files)",
-                        style: const TextStyle(
-                          color: Colors.grey,
-                          fontSize: 13,
+                      Flexible(
+                        child: Text(
+                          " (${widget.controller.folders.length} folders, ${widget.controller.totalVideosCount} files)",
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.grey,
+                            fontSize: 13,
+                          ),
                         ),
                       ),
+                      const Spacer(),
+                      // 重新檢查檔案是否還在
+                      IconButton(
+                        icon: const Icon(
+                          Icons.refresh,
+                          color: Colors.white54,
+                          size: 20,
+                        ),
+                        tooltip: "Re-check files",
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        onPressed: widget.controller.refreshMissing,
+                      ),
+                      // 有遺失檔案時才顯示：一鍵移除
+                      if (widget.controller.missingVideosCount > 0)
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: Colors.amberAccent,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            minimumSize: const Size(0, 32),
+                          ),
+                          icon: const Icon(Icons.error_outline, size: 16),
+                          label: Text(
+                            "Remove ${widget.controller.missingVideosCount} missing",
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          onPressed: () =>
+                              _showRemoveMissingConfirm(context),
+                        ),
                     ],
                   ),
                 ),
@@ -367,7 +438,12 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                     thumbVisibility: true, // 💥 常駐顯示 Windows 桌面級滾動條
                     radius: const Radius.circular(8),
                     thickness: 6,
-                    child: ListView.builder(
+                    // 💥 修正：ListTile 的選取高亮 (ink) 預設畫在外層 Material 上，
+                    // 不受捲動裁切，會蓋到頂部按鈕。這裡包一層自己的 Material 並裁切。
+                    child: Material(
+                      type: MaterialType.transparency,
+                      clipBehavior: Clip.hardEdge,
+                      child: ListView.builder(
                       controller: _scrollController,
                       itemCount:
                           displayRows.length, // 💥 真實扁平項目數量，滾動條比例 100% 精準！
@@ -469,14 +545,28 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 14,
-                                color: isPlaying
+                                color: video.isMissing
+                                    ? Colors.white24
+                                    : isPlaying
                                     ? Colors.redAccent
                                     : (video.isFinished
                                           ? Colors.white38
                                           : Colors.white),
+                                decoration: video.isMissing
+                                    ? TextDecoration.lineThrough
+                                    : null,
                               ),
                             ),
-                            trailing: video.xmlFile != null
+                            trailing: video.isMissing
+                                ? const Tooltip(
+                                    message: "File missing",
+                                    child: Icon(
+                                      Icons.error_outline,
+                                      color: Colors.amberAccent,
+                                      size: 18,
+                                    ),
+                                  )
+                                : video.xmlFile != null
                                 ? SvgPicture.asset(
                                     'assets/icons/danmu_on.svg',
                                     width: 16,
@@ -490,6 +580,7 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
 
                         return const SizedBox();
                       },
+                    ),
                     ),
                   ),
                 ),
