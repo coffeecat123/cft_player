@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -28,6 +29,9 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
     if (defaultTargetPlatform == TargetPlatform.android) {
       await Permission.notification.request();
     }
+    // 音訊會話：iOS 背景播放必須是 playback 類別；也用來處理來電、拔耳機
+    final session = await AudioSession.instance;
+    await session.configure(const AudioSessionConfiguration.music());
     final handler = await AudioService.init(
       builder: () => PlayerAudioHandler._(ctrl),
       config: const AudioServiceConfig(
@@ -57,7 +61,38 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
     ctrl.addListener(_onController);
     _onController();
     _broadcast();
+    _setupAudioSession();
   }
+
+  Future<void> _setupAudioSession() async {
+    final session = await AudioSession.instance;
+    // 開始播放時啟用音訊會話 (不論是按 App 內按鈕或通知列)
+    _subs.add(
+      _p.stream.playing.listen((playing) {
+        if (playing) session.setActive(true);
+      }),
+    );
+    // 來電 / 其他 App 搶音訊：暫停；結束後若原本在播就恢復
+    var pausedByInterruption = false;
+    _subs.add(
+      session.interruptionEventStream.listen((e) {
+        if (e.begin) {
+          if (_p.state.playing) {
+            pausedByInterruption = true;
+            _p.pause();
+          }
+        } else if (pausedByInterruption) {
+          pausedByInterruption = false;
+          _p.play();
+        }
+      }),
+    );
+    // 拔耳機：暫停
+    _subs.add(becomingNoisyEvent(session));
+  }
+
+  StreamSubscription becomingNoisyEvent(AudioSession session) =>
+      session.becomingNoisyEventStream.listen((_) => _p.pause());
 
   void _onController() {
     _updateMediaItem();

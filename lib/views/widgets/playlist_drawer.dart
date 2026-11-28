@@ -132,6 +132,43 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
     });
   }
 
+  String _fmtSec(double sec) {
+    final d = Duration(seconds: sec.round());
+    final h = d.inHours;
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return h > 0 ? "$h:$m:$s" : "$m:$s";
+  }
+
+  // 相對時間：Just now / 5 min ago / 3 hr ago / Yesterday / 3 days ago / 日期
+  String _ago(int ms) {
+    final t = DateTime.fromMillisecondsSinceEpoch(ms);
+    final now = DateTime.now();
+    final diff = now.difference(t);
+    if (diff.inMinutes < 1) return "Just now";
+    if (diff.inMinutes < 60) return "${diff.inMinutes} min ago";
+    if (diff.inHours < 24 && t.day == now.day) return "${diff.inHours} hr ago";
+    final days = DateTime(now.year, now.month, now.day)
+        .difference(DateTime(t.year, t.month, t.day))
+        .inDays;
+    if (days == 1) return "Yesterday";
+    if (days < 7) return "$days days ago";
+    final mm = t.month.toString().padLeft(2, '0');
+    final dd = t.day.toString().padLeft(2, '0');
+    return "${t.year}-$mm-$dd";
+  }
+
+  // 清單小字：播放進度與最後觀看時間 (沒有紀錄或關閉顯示時回傳 null)
+  String? _progressText(VideoItem video) {
+    if (video.isMissing) return "File missing";
+    if (!widget.controller.showProgressText) return null;
+    final p = widget.controller.progressOf(video);
+    if (p == null || p.time <= 0) return null;
+    final base =
+        "${_fmtSec(p.time)} / ${_fmtSec(p.duration)} · ${(p.ratio * 100).floor()}%";
+    return p.updatedAt > 0 ? "$base · ${_ago(p.updatedAt)}" : base;
+  }
+
   void _openSettings() => setState(() => _showSettings = true);
 
   void _closeSettings() {
@@ -141,6 +178,24 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
   }
 
   // 設定頁：整個取代 Library 介面，左上角返回
+  Widget _settingSwitch({
+    required String title,
+    required String subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return SwitchListTile(
+      title: Text(title, style: const TextStyle(color: Colors.white)),
+      subtitle: Text(
+        subtitle,
+        style: const TextStyle(color: Colors.white54, fontSize: 12),
+      ),
+      value: value,
+      activeThumbColor: Colors.redAccent,
+      onChanged: onChanged,
+    );
+  }
+
   Widget _buildSettingsPage(BuildContext context) {
     return Material(
       color: const Color(0xEE1E1E1E),
@@ -176,6 +231,26 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
             Expanded(
               child: ListView(
                 children: [
+                  _settingSwitch(
+                    title: "Show progress info",
+                    subtitle:
+                        "Show watched time, percentage and last watched time under each video",
+                    value: widget.controller.showProgressText,
+                    onChanged: widget.controller.setShowProgressText,
+                  ),
+                  _settingSwitch(
+                    title: "Auto-play on startup",
+                    subtitle: "Start playing the last video when the app opens",
+                    value: widget.controller.autoPlayOnStart,
+                    onChanged: widget.controller.setAutoPlayOnStart,
+                  ),
+                  _settingSwitch(
+                    title: "Always start from beginning",
+                    subtitle: "Ignore the saved position and play from 0:00",
+                    value: widget.controller.startFromBeginning,
+                    onChanged: widget.controller.setStartFromBeginning,
+                  ),
+                  const Divider(color: Colors.white24, height: 24),
                   ListTile(
                     leading: const Icon(
                       Icons.delete_sweep_outlined,
@@ -414,7 +489,10 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.controller,
+      listenable: Listenable.merge([
+        widget.controller,
+        widget.controller.progressRevision,
+      ]),
       builder: (context, _) {
         if (_showSettings) return _buildSettingsPage(context);
 
@@ -798,33 +876,66 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                           final isPlaying =
                               widget.controller.currentVideo == video;
 
-                          return ListTile(
-                            dense: true,
-                            contentPadding: const EdgeInsets.only(
-                              left: 32,
-                              right: 8,
-                            ),
-                            selected: isPlaying,
-                            selectedTileColor: Colors.white12,
-                            title: Text(
-                              video.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: video.isMissing
-                                    ? Colors.white24
-                                    : isPlaying
-                                    ? Colors.redAccent
-                                    : (video.isFinished
-                                          ? Colors.white38
-                                          : Colors.white),
-                                decoration: video.isMissing
-                                    ? TextDecoration.lineThrough
-                                    : null,
-                              ),
-                            ),
-                            trailing: Row(
+                          final subtitle = _progressText(video);
+                          final titleColor = video.isMissing
+                              ? Colors.white24
+                              : isPlaying
+                              ? Colors.redAccent
+                              : (video.isFinished
+                                    ? Colors.white38
+                                    : Colors.white);
+
+                          // 自訂列 (取代 ListTile)：標題 + 底下小字顯示播放進度
+                          return Container(
+                            color: isPlaying ? Colors.white12 : null,
+                            child: InkWell(
+                              hoverColor: Colors.white10,
+                              onTap: () =>
+                                  widget.controller.playVideo(folder, video),
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  left: 32,
+                                  right: 8,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            video.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              color: titleColor,
+                                              decoration: video.isMissing
+                                                  ? TextDecoration.lineThrough
+                                                  : null,
+                                            ),
+                                          ),
+                                          if (subtitle != null)
+                                            Text(
+                                              subtitle,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                height: 1.3,
+                                                color: isPlaying
+                                                    ? Colors.redAccent
+                                                          .withValues(alpha: 0.7)
+                                                    : Colors.white38,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 if (video.isMissing)
@@ -883,8 +994,10 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                                 ),
                               ],
                             ),
-                            onTap: () =>
-                                widget.controller.playVideo(folder, video),
+                                  ],
+                                ),
+                              ),
+                            ),
                           );
                         }
 

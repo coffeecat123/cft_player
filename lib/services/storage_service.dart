@@ -28,6 +28,33 @@ class StorageService {
     return jsonDecode(raw) as Map<String, dynamic>;
   }
 
+  // 簡單的布林設定
+  static Future<bool> loadBool(String key, bool defaultValue) async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('setting:$key') ?? defaultValue;
+  }
+
+  static Future<void> saveBool(String key, bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('setting:$key', value);
+  }
+
+  // 一次讀出所有影片的進度 (key = 影片路徑)，給清單顯示用
+  static Future<Map<String, Map<String, dynamic>>> loadAllProgress() async {
+    final prefs = await SharedPreferences.getInstance();
+    final out = <String, Map<String, dynamic>>{};
+    for (final k in prefs.getKeys()) {
+      if (!k.startsWith('progress:')) continue;
+      try {
+        final raw = prefs.getString(k);
+        if (raw == null) continue;
+        out[k.substring('progress:'.length)] =
+            jsonDecode(raw) as Map<String, dynamic>;
+      } catch (_) {}
+    }
+    return out;
+  }
+
   static Future<void> savePlaylist(
     List<VideoItem> playlist,
     int currentIndex, {

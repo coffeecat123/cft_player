@@ -17,6 +17,17 @@ import '../models/video_folder.dart';
 import '../services/storage_service.dart';
 import '../services/thumbnail_service.dart';
 
+/// 單一影片的播放進度紀錄 (秒)
+class PlayProgress {
+  final double time;
+  final double duration;
+  final int updatedAt; // 最後觀看時間 (毫秒時間戳)，0 = 未知
+  const PlayProgress(this.time, this.duration, [this.updatedAt = 0]);
+
+  double get ratio => duration > 0 ? (time / duration).clamp(0.0, 1.0) : 0.0;
+  bool get isFinished => ratio >= 0.95;
+}
+
 enum LoopMode {
   folder, // 💥 在同一個資料夾內循環 (最常用)
   one, // 單曲循環
@@ -30,6 +41,72 @@ class PlayerController extends ChangeNotifier with WindowListener {
   final ThumbnailService thumbnails = ThumbnailService();
   // 匯入失敗 / 沒有可匯入影片時的提示 (由畫面層顯示 SnackBar)
   final ValueNotifier<String?> importNotice = ValueNotifier(null);
+
+  // 播放進度快取 (key = 影片路徑)，清單小字顯示用；變動時遞增 progressRevision 通知清單重繪
+  final Map<String, PlayProgress> _progress = {};
+  final ValueNotifier<int> progressRevision = ValueNotifier(0);
+
+  // ===== 設定 (持久化) =====
+  bool showProgressText = true; // 清單顯示播放進度小字
+  bool autoPlayOnStart = false; // 啟動時自動播放上次的影片
+  bool startFromBeginning = false; // 一律從頭播放 (忽略上次進度)
+
+  Future<void> _loadSettings() async {
+    showProgressText = await StorageService.loadBool('showProgress', true);
+    autoPlayOnStart = await StorageService.loadBool('autoPlayOnStart', false);
+    startFromBeginning = await StorageService.loadBool(
+      'startFromBeginning',
+      false,
+    );
+  }
+
+  void setShowProgressText(bool v) {
+    showProgressText = v;
+    StorageService.saveBool('showProgress', v);
+    notifyListeners();
+  }
+
+  void setAutoPlayOnStart(bool v) {
+    autoPlayOnStart = v;
+    StorageService.saveBool('autoPlayOnStart', v);
+    notifyListeners();
+  }
+
+  void setStartFromBeginning(bool v) {
+    startFromBeginning = v;
+    StorageService.saveBool('startFromBeginning', v);
+    notifyListeners();
+  }
+
+  PlayProgress? progressOf(VideoItem v) => _progress[v.videoFile.path];
+
+  Future<void> _loadProgressCache() async {
+    try {
+      final all = await StorageService.loadAllProgress();
+      all.forEach((path, m) {
+        _progress[path] = PlayProgress(
+          (m['time'] as num).toDouble(),
+          (m['duration'] as num).toDouble(),
+          (m['updatedAt'] as num?)?.toInt() ?? 0,
+        );
+      });
+      progressRevision.value++;
+    } catch (e) {
+      debugPrint('load progress cache failed: $e');
+    }
+  }
+
+  // 存進度 (持久化 + 更新快取)
+  void _recordProgress(String path, double time, double duration) {
+    StorageService.saveProgress(path, time, duration);
+    if (time <= 0 || duration <= 0) return;
+    _progress[path] = PlayProgress(
+      time,
+      duration,
+      DateTime.now().millisecondsSinceEpoch,
+    );
+    progressRevision.value++;
+  }
 
   // 💥 核心：改以資料夾結構管理
   final List<VideoFolder> folders = [];
@@ -170,7 +247,9 @@ class PlayerController extends ChangeNotifier with WindowListener {
 
     // 💥 核心修正 1：在 open 之前先讀取歷史進度！
     Duration? resumePosition;
-    final saved = await StorageService.loadProgress(item.videoFile.path);
+    final saved = startFromBeginning
+        ? null
+        : await StorageService.loadProgress(item.videoFile.path);
     if (saved != null) {
       final seekSec = (saved['time'] as num).toDouble();
       final durSec = (saved['duration'] as num).toDouble();
@@ -304,7 +383,7 @@ class PlayerController extends ChangeNotifier with WindowListener {
   void onVideoEnded() {
     if (currentVideo != null) {
       currentVideo!.isFinished = true;
-      StorageService.saveProgress(
+      _recordProgress(
         currentVideo!.videoFile.path,
         player.state.duration.inSeconds.toDouble(),
         player.state.duration.inSeconds.toDouble(),
@@ -676,6 +755,8 @@ class PlayerController extends ChangeNotifier with WindowListener {
   }
 
   Future<void> _restoreSavedLibrary() async {
+    await _loadSettings();
+    await _loadProgressCache();
     final result = await StorageService.loadFolderLibrary();
     final rawFolders = result['folders'] as List;
     final savedVideoPath = result['currentVideoPath'] as String?;
@@ -758,7 +839,11 @@ class PlayerController extends ChangeNotifier with WindowListener {
         }
       }
       if (targetFolder != null && targetVideo != null) {
-        await playVideo(targetFolder, targetVideo, autoPlay: false);
+        await playVideo(
+          targetFolder,
+          targetVideo,
+          autoPlay: autoPlayOnStart,
+        );
       }
     }
 
@@ -776,7 +861,7 @@ class PlayerController extends ChangeNotifier with WindowListener {
       currentVideo!.isFinished = true;
     }
 
-    StorageService.saveProgress(
+    _recordProgress(
       currentVideo!.videoFile.path, // 用唯一路徑存檔
       curSec,
       durSec,
@@ -879,6 +964,7 @@ class PlayerController extends ChangeNotifier with WindowListener {
     }
     thumbnails.dispose();
     importNotice.dispose();
+    progressRevision.dispose();
     player.dispose();
     super.dispose();
   }

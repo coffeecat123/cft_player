@@ -8,11 +8,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/foundation.dart'; 
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:media_kit/media_kit.dart' show VideoTrack;
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 
 import '../controllers/player_controller.dart';
 import '../controllers/danmu_controller.dart';
+import '../services/audio_handler.dart';
 import '../services/danmu_parser.dart';
 import '../painters/danmu_painter.dart';
 import 'widgets/controls_overlay.dart';
@@ -29,7 +31,7 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final playerCtrl = PlayerController();
   final danmuCtrl = DanmuController();
 
@@ -44,11 +46,12 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _hoverBar = false; // 滑鼠在上/下列時不倒數隱藏
   Orientation? _lastOrientation;
   String? _lastVideoPath;
+  PlayerAudioHandler? _audioHandler;
 
   Duration _lastElapsed = Duration.zero;
   double _lastPosSec = 0.0;
   // 1. 鍵盤防止重複觸發集合 (防 repeat)
-  final Set<LogicalKeyboardKey> _downKeys = {};
+  final Set<PhysicalKeyboardKey> _downKeys = {};
 
   // 💥 2. 右方向鍵 3 倍速長按邏輯變數
   Timer? _arrowRightTimer;
@@ -59,6 +62,11 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   // 4. 滑動快進 (Touch 專屬)
   double? dragStartX;
+  // 滑動快進的方向判定：先累積位移超過閾值，再看是否「明顯橫向」才啟動
+  Offset? _panStart;
+  int _panMode = 0; // 0 = 未判定, 1 = 橫向快進, 2 = 忽略 (斜向 / 縱向)
+  static const double _swipeThreshold = 24.0; // 位移超過這個距離才判定方向
+  static const double _swipeHorizontalRatio = 2.0; // |dx| 至少要是 |dy| 的幾倍
   Duration? dragStartTime;
   Duration? dragTargetTime;
   String skipDisplay = "";
@@ -82,6 +90,12 @@ class _PlayerScreenState extends State<PlayerScreen>
   @override
   void initState() {
     super.initState();
+
+    // 📱 手機背景播放：註冊系統媒體會話 (Android 前景服務 / iOS 鎖定畫面控制)
+    WidgetsBinding.instance.addObserver(this);
+    if (isMobilePlatform) {
+      _initAudioHandler();
+    }
 
     // 💥 1. 預加載所有 SVG 圖示進記憶體快取，點擊按鈕 0 延遲，徹底告別「卡一下」！
     Future.microtask(() async {
@@ -154,6 +168,51 @@ class _PlayerScreenState extends State<PlayerScreen>
     playerCtrl.importNotice.addListener(_onImportNotice);
   }
 
+  void _finishSwipe() {
+    if (!_isTouchUser) return;
+    if (_panMode == 1 && dragTargetTime != null) {
+      playerCtrl.player.seek(dragTargetTime!);
+    }
+    _cancelSwipe();
+  }
+
+  void _cancelSwipe() {
+    _panStart = null;
+    _panMode = 0;
+    if (skipDisplay.isEmpty && dragStartX == null) return;
+    setState(() {
+      skipDisplay = "";
+      dragStartX = null;
+      dragStartTime = null;
+      dragTargetTime = null;
+    });
+  }
+
+  Future<void> _initAudioHandler() async {
+    try {
+      _audioHandler = await PlayerAudioHandler.init(playerCtrl);
+    } catch (e) {
+      debugPrint('AudioService init failed: $e');
+    }
+  }
+
+  // 📱 退到背景時關閉視訊輸出 (只留聲音)，回到前景再恢復。
+  // 否則 iOS 不允許在背景繼續渲染畫面，可能造成卡死或被系統終止。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!isMobilePlatform) return;
+    switch (state) {
+      case AppLifecycleState.resumed:
+        playerCtrl.player.setVideoTrack(VideoTrack.auto());
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+        playerCtrl.player.setVideoTrack(VideoTrack.no());
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.detached:
+        break;
+    }
+  }
+
   void _onImportNotice() {
     final msg = playerCtrl.importNotice.value;
     if (msg == null || !mounted) return;
@@ -206,6 +265,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _arrowRightTimer?.cancel();
     playerCtrl.removeListener(_onVideoChanged);
     playerCtrl.importNotice.removeListener(_onImportNotice);
+    WidgetsBinding.instance.removeObserver(this);
+    _audioHandler?.disposeHandler();
     playerCtrl.dispose();
     danmuCtrl.dispose();
     hideControlsTimer?.cancel();
@@ -243,10 +304,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is KeyDownEvent) {
       // 💥 改用 physicalKey 進行記錄與比對
-      if (_downKeys.contains(event.logicalKey)) {
+      if (_downKeys.contains(event.physicalKey)) {
         return KeyEventResult.handled;
       }
-      _downKeys.add(event.logicalKey);
+      _downKeys.add(event.physicalKey);
 
       // 💥 核心魔法：使用 event.physicalKey（直接抓取實體按鍵，徹底免疫任何中文輸入法！）
       final pKey = event.physicalKey;
@@ -344,7 +405,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         return KeyEventResult.handled;
       }
     } else if (event is KeyUpEvent) {
-      _downKeys.remove(event.logicalKey);
+      _downKeys.remove(event.physicalKey);
 
       if (event.physicalKey == PhysicalKeyboardKey.arrowRight) {
         if (_arrowRightTimer != null && _arrowRightTimer!.isActive) {
@@ -440,13 +501,30 @@ class _PlayerScreenState extends State<PlayerScreen>
                               }
                             },
                             // 💥 3. 滑動快進：只有觸控手機才允許滑動！
-                            onHorizontalDragStart: (details) {
+                            onPanStart: (details) {
                               if (!_isTouchUser) return;
-                              dragStartX = details.localPosition.dx;
-                              dragStartTime = playerCtrl.player.state.position;
+                              _panStart = details.localPosition;
+                              _panMode = 0;
                             },
-                            onHorizontalDragUpdate: (details) {
-                              if (!_isTouchUser) return;
+                            onPanUpdate: (details) {
+                              if (!_isTouchUser || _panStart == null) return;
+                              if (_panMode == 2) return;
+
+                              if (_panMode == 0) {
+                                final d = details.localPosition - _panStart!;
+                                if (d.distance < _swipeThreshold) return;
+                                // 明顯橫向才算快進；斜向或縱向一律忽略到手指放開
+                                if (d.dx.abs() >= d.dy.abs() * _swipeHorizontalRatio) {
+                                  _panMode = 1;
+                                  // 從判定當下開始算位移，避免一啟動就跳一大段
+                                  dragStartX = details.localPosition.dx;
+                                  dragStartTime = playerCtrl.player.state.position;
+                                } else {
+                                  _panMode = 2;
+                                  return;
+                                }
+                              }
+
                               if (dragStartX == null || dragStartTime == null) return;
 
                               final deltaX = details.localPosition.dx - dragStartX!;
@@ -466,18 +544,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                                     "${_formatDuration(target)} / ${_formatDuration(total)}\n$sign${_formatDuration(absOffset)}";
                               });
                             },
-                            onHorizontalDragEnd: (_) {
-                              if (!_isTouchUser) return;
-                              if (dragTargetTime != null) {
-                                playerCtrl.player.seek(dragTargetTime!);
-                              }
-                              setState(() {
-                                skipDisplay = "";
-                                dragStartX = null;
-                                dragStartTime = null;
-                                dragTargetTime = null;
-                              });
-                            },
+                            onPanEnd: (_) => _finishSwipe(),
+                            onPanCancel: _cancelSwipe,
                           ),
                         ),
                       ),
