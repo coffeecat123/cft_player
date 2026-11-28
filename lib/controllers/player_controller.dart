@@ -441,7 +441,7 @@ class PlayerController extends ChangeNotifier with WindowListener {
             // iOS / iPadOS 的資料夾需要 security-scoped 存取權)
             debugPrint('listSync failed for ${dir.path}: $e');
             importNotice.value =
-                '無法讀取資料夾「$groupName」(沒有存取權限)，請改用 Add files 選取影片';
+                '[DEBUG] 無法讀取資料夾「$groupName」\n錯誤：$e';
           }
         } else {
           // 是單檔，以父資料夾名稱分組
@@ -529,7 +529,8 @@ class PlayerController extends ChangeNotifier with WindowListener {
             (f) => supportedExts.any((e) => f.name.toLowerCase().endsWith(e)),
           ),
         )) {
-      importNotice.value = '資料夾內沒有支援的影片或音訊檔';
+      final total = folderGroups.values.fold<int>(0, (n, l) => n + l.length);
+      importNotice.value = '資料夾內沒有支援的影片或音訊檔 (共讀到 $total 個檔案)';
     }
 
     _save();
